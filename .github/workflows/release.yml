@@ -1,10 +1,16 @@
 name: Release
 
+# Push a tag like v0.5.0 (armybox's version) to build the binaries and
+# packages, publish a GitHub release and publish the crates to crates.io. Run
+# it by hand (Actions > Release > Run workflow) to build everything without
+# publishing.
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
+
+permissions: {}
 
 env:
   CARGO_TERM_COLOR: always
@@ -13,6 +19,8 @@ jobs:
   build-binaries:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -41,13 +49,18 @@ jobs:
           - target: aarch64-linux-android
             os: ubuntu-latest
             cross: true
+    env:
+      TARGET: ${{ matrix.target }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       - name: Install cross
@@ -56,38 +69,38 @@ jobs:
 
       - name: Build (native)
         if: "!matrix.cross"
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --target "$TARGET"
 
       - name: Build (cross)
         if: matrix.cross
-        run: cross build --release --target ${{ matrix.target }}
+        run: cross build --release --target "$TARGET"
 
       - name: Build abpd-gen (native)
         if: "!matrix.cross"
-        run: cargo build -p abp --bin abpd-gen --release --target ${{ matrix.target }}
+        run: cargo build -p abp --bin abpd-gen --release --target "$TARGET"
 
       - name: Build abpd-gen (cross)
         if: matrix.cross
-        run: cross build -p abp --bin abpd-gen --release --target ${{ matrix.target }}
+        run: cross build -p abp --bin abpd-gen --release --target "$TARGET"
 
       - name: Strip binaries
         run: |
           if command -v strip &> /dev/null; then
-            strip target/${{ matrix.target }}/release/armybox || true
-            strip target/${{ matrix.target }}/release/abpd-gen || true
+            strip "target/$TARGET/release/armybox" || true
+            strip "target/$TARGET/release/abpd-gen" || true
           fi
 
       - name: Package
         run: |
           mkdir -p dist
-          cp target/${{ matrix.target }}/release/armybox dist/armybox-${{ matrix.target }}
-          cp target/${{ matrix.target }}/release/abpd-gen dist/abpd-gen-${{ matrix.target }}
+          cp "target/$TARGET/release/armybox" "dist/armybox-$TARGET"
+          cp "target/$TARGET/release/abpd-gen" "dist/abpd-gen-$TARGET"
           cd dist
-          sha256sum armybox-${{ matrix.target }} > armybox-${{ matrix.target }}.sha256
-          sha256sum abpd-gen-${{ matrix.target }} > abpd-gen-${{ matrix.target }}.sha256
+          sha256sum "armybox-$TARGET" > "armybox-$TARGET.sha256"
+          sha256sum "abpd-gen-$TARGET" > "abpd-gen-$TARGET.sha256"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: armybox-${{ matrix.target }}
           path: dist/
@@ -96,12 +109,18 @@ jobs:
     name: Build packages
     runs-on: ubuntu-latest
     needs: build-binaries
+    permissions:
+      contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       - name: Build release
         run: cargo build --release
@@ -111,7 +130,7 @@ jobs:
           ./scripts/build-packages.sh deb
 
       - name: Upload .deb
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: armybox-deb
           path: dist/packages/*.deb
@@ -120,14 +139,13 @@ jobs:
     name: Create Release
     runs-on: ubuntu-latest
     needs: [build-binaries, build-packages]
+    if: startsWith(github.ref, 'refs/tags/v')
     permissions:
-      contents: write
+      contents: write # create the release
 
     steps:
-      - uses: actions/checkout@v4
-
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
 
@@ -138,11 +156,108 @@ jobs:
           ls -la release/
 
       - name: Create Release
-        uses: softprops/action-gh-release@v1
-        with:
-          files: release/*
-          generate_release_notes: true
-          draft: false
-          prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          args=(--title "$GITHUB_REF_NAME" --generate-notes)
+          if [[ "$GITHUB_REF_NAME" =~ alpha|beta|rc ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" release/* "${args[@]}"
+
+  # Publishes armybox, abp and zstd-nostd to crates.io with Trusted Publishing
+  # (OIDC). No registry token is stored anywhere: the job asks GitHub for an
+  # OIDC token, and crates.io exchanges it for a publish token that lives about
+  # 30 minutes and is revoked when the job ends. crates.io accepts it only from
+  # this repo, this workflow file (release.yml) and the `crates-io`
+  # environment, as set in each crate's Trusted Publishing settings on
+  # crates.io.
+  #
+  # Release flow: merge release/<version> into main, then push the tag
+  # v<version> (armybox's version) on that merge commit. The job refuses a tag
+  # that does not match armybox's version or is not on main, and runs only
+  # once the binaries and packages have built.
+  publish-crates:
+    name: Publish to crates.io
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-binaries, build-packages]
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, so the tag can be checked against main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      # No build cache here on purpose: a restored target/ from another run
+      # must not be able to influence what gets published.
+
+      - name: Check the tag and find the crates to publish
+        id: plan
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          meta=$(cargo metadata --no-deps --format-version 1)
+          # The tag names armybox's version; abp and zstd-nostd keep versions of
+          # their own and are published whenever theirs is not on crates.io yet.
+          version=$(jq -r '.packages[] | select(.name == "armybox") | .version' <<<"$meta")
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "::error::Tag $TAG does not match armybox's version $version"
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $TAG is not on main"
+            exit 1
+          fi
+          # A re-run after a partial or full publish must not fail on
+          # "already exists": crates already on crates.io are left out, and
+          # so are members with publish = false.
+          todo=()
+          mapfile -t skip < <(jq -r '.packages[] | select(.publish == []) | .name' <<<"$meta")
+          while read -r name version; do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -A 'armybox-release-workflow (+https://github.com/quinnjr/armybox)' \
+              "https://crates.io/api/v1/crates/$name/$version")
+            if [ "$status" = "200" ]; then
+              echo "::notice::$name $version is already on crates.io"
+              skip+=("$name")
+            elif [ "$status" = "404" ]; then
+              todo+=("$name")
+            else
+              echo "::error::crates.io answered HTTP $status for $name $version"
+              exit 1
+            fi
+            sleep 1
+          done < <(jq -r '.packages[] | select(.publish != []) | "\(.name) \(.version)"' <<<"$meta")
+          echo "todo=${todo[*]}" >> "$GITHUB_OUTPUT"
+          echo "skip=${skip[*]}" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate with crates.io
+        if: steps.plan.outputs.todo != ''
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish
+        if: steps.plan.outputs.todo != ''
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          SKIP: ${{ steps.plan.outputs.skip }}
+        run: |
+          set -euo pipefail
+          args=()
+          for name in $SKIP; do
+            args+=(--exclude "$name")
+          done
+          # Publishes the remaining crates in dependency order.
+          cargo publish --workspace --locked "${args[@]}"
