@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 - `top` is now an interactive real-time process viewer instead of a one-shot
   `ps` wrapper. It is a port of BusyBox 1.36.1's `procps/top.c` for the
@@ -32,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ps`: the task name (`comm`) is truncated to 15 characters, as BusyBox's
   `COMM_LEN - 1` and procps do; some vendor kernels report longer names in
   `/proc/<pid>/stat` (e.g. a 17-character `kworker/u3:0-hci0`).
+
+### Changed
+- The minimum supported Rust version is 1.94.
+- `abp` 0.2.2 and `zstd-nostd` 0.2.1 go out with this release: lint fixes and the new minimum Rust version.
+- `truncate` creates missing files, takes `-c`/`--no-create`, parses GNU options and no longer blocks on FIFOs.
+- `who` treats a missing `utmp` as empty and reads its records correctly.
+- `users` and `brctl` no longer read misaligned structs. The full binary builds on 32-bit Android.
 
 ## [0.5.0] - 2026-08-18
 
