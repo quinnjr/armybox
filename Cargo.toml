@@ -3,7 +3,7 @@ members = [".", "crates/abp", "crates/zstd-nostd"]
 
 [package]
 name = "armybox"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.94"
 authors = ["Joseph R. Quinn <quinn.josephr@protonmail.com>"]
@@ -466,8 +466,8 @@ abp = ["alloc", "dep:abp"]  # Armybox Package Manager (ABP)
 [dependencies]
 # Core dependency - provides syscall interface
 libc = "0.2"
-abp = { version = "0.2.1", path = "crates/abp", optional = true, default-features = false, features = ["alloc"] }
-zstd-nostd = { version = "0.2.0", path = "crates/zstd-nostd", optional = true, default-features = false, features = ["alloc"] }
+abp = { version = "0.2.2", path = "crates/abp", optional = true, default-features = false, features = ["alloc"] }
+zstd-nostd = { version = "0.2.1", path = "crates/zstd-nostd", optional = true, default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 # Tests and benches only (benches/ run the binary under criterion)
